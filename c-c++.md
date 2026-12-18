@@ -94,6 +94,51 @@ To check whether the application binary contains load and store exclusives:
 $ objdump -d app | grep -i 'ldxr\|ldaxr\|stxr\|stlxr' | wc -l
 ```
 
+### Floating-point atomic updates
+
+LSE provides single-instruction atomic adds for integers (`ldadd`, `stadd`), but Graviton processors, up to and including Graviton5, have no atomic add instruction for floating-point values. A floating-point atomic update, such as `#pragma omp atomic` on a `double` or `std::atomic<double>::fetch_add`, therefore compiles to a retry loop: load the old value, add, try to store the sum with a compare-and-swap (`cas`, or `casal` with `std::atomic`'s default ordering), and start again if another thread changed the value in between. Compilers use the same kind of loop on x86, which also has no floating-point atomic add.
+
+For example, GCC 15 with `-O3 -mcpu=neoverse-v3` (or the GCC 14 package in Amazon Linux 2023) compiles `#pragma omp atomic` followed by `y[idx[i]] += v[i]` on a `double` array to:
+```
+ldr   x2, [x0]          // load the current value
+fmov  d30, x2
+mov   x3, x2
+fadd  d30, d31, d30     // add
+fmov  x8, d30
+cas   x3, x8, [x0]      // store only if the value has not changed
+cmp   x2, x3
+b.ne  <retry>           // another thread changed it: try again
+```
+while the same update on a `long` array is a single `ldadd`.
+
+The loop gives correct results, but each update takes several dependent instructions, and more attempts when other threads update the same value, so loops that do one floating-point atomic update per element can be limited by it. For example, the [RAJA Performance Suite](https://github.com/LLNL/RAJAPerf) kernel `NODAL_ACCUMULATION_3D`, where each zone adds a value to its 8 corner nodes with OpenMP atomics, reaches 23 to 24% of STREAM Triad bandwidth on Graviton5 (built with GCC 11.5), and 23% on an AMD Zen 5 system, by the suite's own byte count.
+
+When a hot loop scatters floating-point values with atomics, consider restructuring it so that each output is written by only one thread:
+* Gather instead of scatter. Build the inverse map once (for each output, the list of inputs that contribute to it, in compressed sparse row form) and let each thread sum the contributions to the outputs it owns. No atomics are needed and the summation order is fixed, so results are the same on every run and for any thread count. They can differ from the atomic version in the last bits, as atomic runs already differ from each other.
+* Private accumulation. Give each thread its own copy of the output, or of the part it updates, and add the copies together at the end. This works well when the output is small. OpenMP array reductions (`reduction(+: x[:n])`) do this directly.
+* Coloring. Split the inputs into groups that never update the same output, and process one group at a time without atomics.
+
+```c++
+// Scatter with atomics: every zone adds into its 8 nodes
+#pragma omp parallel for
+for (int z = 0; z < nzones; ++z)
+  for (int k = 0; k < 8; ++k) {
+    #pragma omp atomic
+    x[node_of_zone[8*z + k]] += val[z];
+  }
+
+// Gather: every node sums its own zones (zone_offsets and zones_of_node built once)
+#pragma omp parallel for
+for (int n = 0; n < nnodes; ++n) {
+  double sum = 0.0;
+  for (int j = zone_offsets[n]; j < zone_offsets[n+1]; ++j)
+    sum += val[zones_of_node[j]];
+  x[n] += sum;
+}
+```
+
+To find floating-point atomic loops in an application, look for `fadd` next to `cas` or `casal` in the hot functions of `perf annotate` or `objdump -d` output. With `-moutline-atomics` the compare-and-swap is a call to an `__aarch64_cas8_*` helper. The LSE `objdump` check above counts these loops as LSE instructions.
+
 ### Porting codes with SSE/AVX intrinsics to NEON
 
 When programs contain code with x64 intrinsics, the following procedure can help
@@ -160,7 +205,7 @@ please upgrade to a 5.4+ AL2 kernel.  Graviton3, Graviton4, and Graviton5 suppor
 
 IEEE 754 basic operations (add, subtract, multiply, divide, square root) are correctly rounded and therefore identical on Graviton and x86. For well-defined finite results, the last bit can still differ, and the two usual causes are both settings you control rather than properties of the silicon:
 
-* Contraction. The compiler can fuse `a * b + c` into a single fused multiply-add (FMA) with one rounding instead of two. GCC and Clang contract by default when the target has the instruction. FMA is in the base arm64 instruction set, so the compiler contracts on Graviton by default; at the x86-64-v2 target that Amazon Linux 2023 defaults to there is no FMA instruction to fuse into. Building both sides with `-ffp-contract=off` removes this difference.
+* Contraction. The compiler can fuse `a * b + c` into a single fused multiply-add (FMA) with one rounding instead of two. GCC and Clang contract by default when the target has the instruction. FMA is in the base arm64 instruction set, so the compiler contracts on Graviton by default; at the x86-64-v2 target that Amazon Linux 2023 defaults to there is no FMA instruction to fuse into. Building both sides with `-ffp-contract=off` removes this difference. Contraction can also change the outcome of code that is sensitive to rounding, such as a test with tight reference values or a root finder that checks for a sign change. For example, built with GCC's default contraction on Graviton5, the validation step of the [Laghos](https://github.com/CEED/Laghos) proxy application stopped with "bisection: no sign change" until its exact-solution file (`sedov/sedov_sol.cpp`) was built with `-ffp-contract=off`. Setting the flag on only the affected files keeps fused multiply-add (FMA) everywhere else.
 * The math library. `exp`, `log`, `erf` and other elementary functions are recommended but not required by IEEE 754 to be correctly rounded, so glibc's implementations can differ in the last bit between architectures. This is outside your compiler flags; it is managed through your choice of library, and glibc is adopting correctly rounded routines from the CORE-MATH project.
 
 One case is a genuine property of the silicon, and it is the exception to the above: the NaN bit pattern from an invalid operation (such as `0.0/0.0` or `inf - inf`) is architecture-defined, so x86 and Graviton can produce different NaN encodings. This does not change a well-defined numeric result, but a comparison that hashes raw output bytes will see it, so guard inputs against invalid operations or compare NaNs by value.
