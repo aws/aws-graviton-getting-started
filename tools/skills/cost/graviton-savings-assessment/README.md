@@ -59,10 +59,10 @@ Then install the Python dependency through the interpreter that will run the ski
 
 ```bash
 cd ~/.claude/skills/graviton-savings-assessment/scripts/
-python3 -m pip install -r requirements.txt   # Windows: py -3 -m pip install -r requirements.txt
+python3 -I -m pip install -r requirements.txt   # Windows: py -3 -I -m pip install -r requirements.txt
 ```
 
-Use `<python> -m pip`, not a bare `pip`: on a machine with several Pythons, `pip` often
+Use `<python> -I -m pip`, not a bare `pip`: on a machine with several Pythons, `pip` often
 installs into a different one. The skill's first step also checks this and tells the agent
 how to fix it.
 
@@ -70,8 +70,8 @@ If pip refuses with `externally-managed-environment` (PEP 668: recent Homebrew a
 distribution Pythons), use a virtual environment and run the skill with its Python:
 
 ```bash
-python3 -m venv ~/.venvs/graviton-assessment
-~/.venvs/graviton-assessment/bin/python -m pip install -r requirements.txt   # Windows: ~\.venvs\graviton-assessment\Scripts\python.exe
+python3 -I -m venv ~/.venvs/graviton-assessment
+~/.venvs/graviton-assessment/bin/python -I -m pip install -r requirements.txt   # Windows: ~\.venvs\graviton-assessment\Scripts\python.exe
 ```
 
 Sign in with temporary AWS credentials (`aws sso login`, or an `AWS_PROFILE` that assumes a
