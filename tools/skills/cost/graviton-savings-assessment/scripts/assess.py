@@ -243,7 +243,7 @@ def check_credentials(timeout: int = 10) -> dict:
         requirements = Path(__file__).resolve().parent / "requirements.txt"
         _error_exit(
             "boto3 is required but not installed. Install it into this "
-            f'interpreter with:\n  {sys.executable} -m pip install -r "{requirements}"',
+            f'interpreter with:\n  {sys.executable} -I -m pip install -r "{requirements}"',
             EXIT_MISSING_DEPENDENCY,
         )
 

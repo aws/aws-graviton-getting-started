@@ -227,7 +227,7 @@ Copy the skill folder into the cross-platform standard path:
 
 Not every platform reads `.agents/skills/`. For Kiro CLI copy the folder to `.kiro/skills/`, and for Claude Code to `.claude/skills/`.
 
-`graviton-savings-assessment` also runs a Python script: after copying it, install its one dependency with `python3 -m pip install -r <skills-dir>/graviton-savings-assessment/scripts/requirements.txt` (Windows: `py -3 -m pip ...`), where `<skills-dir>` is the folder the skill was installed into. The skill's Step 0 also walks the assistant through this. See its [README](cost/graviton-savings-assessment/README.md) for the AWS permissions it needs.
+`graviton-savings-assessment` also runs a Python script: after copying it, install its one dependency with `python3 -I -m pip install -r <skills-dir>/graviton-savings-assessment/scripts/requirements.txt` (Windows: `py -3 -I -m pip ...`), where `<skills-dir>` is the folder the skill was installed into. The skill's Step 0 also walks the assistant through this. See its [README](cost/graviton-savings-assessment/README.md) for the AWS permissions it needs.
 
 ## Skill Folder Structure
 

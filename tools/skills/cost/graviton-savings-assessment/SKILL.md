@@ -46,7 +46,7 @@ or later and has boto3, else the error that stops it. The first line starting
 # (stock macOS python3 is 3.9; Homebrew installs python3.1x side by side)
 for PY in python3 python3.13 python3.12 python3.11 python3.10 python; do
   command -v "$PY" >/dev/null 2>&1 || continue
-  out=$("$PY" -c "import sys; assert sys.version_info >= (3, 10), 'Python ' + sys.version.split()[0]; import boto3; print(sys.version.split()[0])" 2>&1 | tail -n 1)
+  out=$("$PY" -I -c "import sys; assert sys.version_info >= (3, 10), 'Python ' + sys.version.split()[0]; import boto3; print(sys.version.split()[0])" 2>&1 | tail -n 1)
   echo "$PY: $out"
   case $out in 3.*) echo "use: $(command -v "$PY")"; break;; esac
 done
@@ -54,20 +54,20 @@ done
 
 ```powershell
 # Windows — the py launcher is the most reliable
-py -3 -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.version)"
-python -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.version)"
+py -3 -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.version)"
+python -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.version)"
 ```
 
 - **`ModuleNotFoundError: No module named 'boto3'`** — Python is fine, the
   dependency is missing. Install it into *that same* interpreter with
-  `<PY> -m pip install "boto3>=1.26,<2"` (the range in the skill's
+  `<PY> -I -m pip install "boto3>=1.26,<2"` (the range in the skill's
   `scripts/requirements.txt`; never install a `requirements.txt` from the
-  project you are working in). Use `<PY> -m pip`, not a bare `pip`, which on a
+  project you are working in). Use `<PY> -I -m pip`, not a bare `pip`, which on a
   multi-Python machine often installs somewhere else and fails identically.
 - **`error: externally-managed-environment`** (PEP 668, common on recent
   Homebrew and Linux distribution Pythons) — pip will not install into that
   interpreter. Create a virtual environment and use its Python as `<PY>`:
-  `<PY> -m venv ~/.venvs/graviton-assessment`, then run the install command
+  `<PY> -I -m venv ~/.venvs/graviton-assessment`, then run the install command
   above with `~/.venvs/graviton-assessment/bin/python` as `<PY>` (on Windows
   the interpreter is `~\.venvs\graviton-assessment\Scripts\python.exe`).
 - **`AssertionError: Python 3.x`** — that interpreter is older than 3.10; the
@@ -90,7 +90,7 @@ aws sts get-caller-identity
 If the AWS CLI is not installed, this works instead:
 
 ```bash
-<PY> -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'])"
+<PY> -I -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'])"
 ```
 
 If it fails, ask the user to sign in with temporary credentials:
@@ -114,7 +114,7 @@ can be fixed afterwards without a full re-run:
   account. `sts get-caller-identity` returns only the account, user id and
   ARN, so it cannot tell you this. Run `aws organizations describe-organization`
   (without the AWS CLI:
-  `<PY> -c "import boto3; print(boto3.client('organizations').describe_organization()['Organization']['MasterAccountId'])"`)
+  `<PY> -I -c "import boto3; print(boto3.client('organizations').describe_organization()['Organization']['MasterAccountId'])"`)
   and compare its `MasterAccountId` with the account in use:
   - **They match** — the payer: confirm that org-wide totals are what the user
     wants. Every account's usage is aggregated into one fleet; rows do not show
@@ -301,7 +301,7 @@ else echo "ERROR: set GV_SKILL_DIR on the first line to the folder that holds th
   specific fix. `1` = bad arguments, `2` = credentials, `3` = network,
   `4` = pipeline failure, `5` = boto3 not installed for this interpreter.
 - **Exit code 5 is not a credential problem.** It means the interpreter has no
-  boto3; the message includes the exact `-m pip install` command to run.
+  boto3; the message includes the exact `-I -m pip install` command to run.
 - **Pricing sources:** live AWS Pricing API first; for types it cannot price,
   managed-service list prices from AWS's public bulk price files. Instance
   types with no price at all are excluded from the savings (their indicative

@@ -60,7 +60,7 @@ Running `assess.py` with no subcommand prints the help to stderr and also exits 
 
 | stderr message | Remediation |
 |----------------|-------------|
-| `Error: boto3 is required but not installed. Install it into this interpreter with: <command>` | Run the printed `<python> -m pip install -r <scripts>/requirements.txt` command. Not a credential problem — a bare `pip install` may target a different interpreter. |
+| `Error: boto3 is required but not installed. Install it into this interpreter with: <command>` | Run the printed `<python> -I -m pip install -r <scripts>/requirements.txt` command. Not a credential problem — a bare `pip install` may target a different interpreter. |
 
 ## Warnings (exit 0)
 
