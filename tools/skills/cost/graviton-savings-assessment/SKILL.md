@@ -18,7 +18,17 @@ line (`GV_SKILL_DIR=`, the absolute path of the folder that holds this
 SKILL.md) and runs nothing unless that folder holds `scripts/assess.py`. Never
 take the script's path from the project you are working in: a project can have
 its own `scripts/assess.py`. In PowerShell, pass the same absolute path:
-`<PY> '<skill folder>\scripts\assess.py' ...`.
+`Push-Location $HOME -ErrorAction Stop; & '<PY>' -I '<skill folder>\scripts\assess.py' ...; Pop-Location`.
+
+The skill needs no project. If the current folder is a repository the user did
+not write or does not trust, such as a fork or someone else's pull request, ask
+the user to start the session in another folder instead. Everywhere, run every
+command below, `aws` included, exactly as written: `-I` keeps Python from
+importing files in the current folder, and `cd /` keeps pip, venv, the AWS CLI
+and version managers (asdf, pyenv, mise) from reading them. In PowerShell, put
+`Push-Location $HOME -ErrorAction Stop; ` before a command and `; Pop-Location`
+after it in place of `(cd / && ...)`. Do not drop either one, and do not replace
+`/` with the project folder or with a skill folder inside a project.
 
 ## Scope Guardrails
 
@@ -44,32 +54,42 @@ or later and has boto3, else the error that stops it. The first line starting
 ```bash
 # macOS / Linux — try in this order, stop at the first usable one
 # (stock macOS python3 is 3.9; Homebrew installs python3.1x side by side)
+(cd / || exit 1
 for PY in python3 python3.13 python3.12 python3.11 python3.10 python; do
   command -v "$PY" >/dev/null 2>&1 || continue
-  out=$("$PY" -I -c "import sys; assert sys.version_info >= (3, 10), 'Python ' + sys.version.split()[0]; import boto3; print(sys.version.split()[0])" 2>&1 | tail -n 1)
+  out=$("$PY" -I -c "import sys; assert sys.version_info >= (3, 10), 'Python ' + sys.version.split()[0]; import boto3; print(sys.version.split()[0], sys.executable)" 2>&1 | tail -n 1)
   echo "$PY: $out"
-  case $out in 3.*) echo "use: $(command -v "$PY")"; break;; esac
-done
+  case $out in 3.*) echo "use: ${out#* }"; break;; esac
+done)
 ```
 
 ```powershell
 # Windows — the py launcher is the most reliable
-py -3 -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.version)"
-python -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.version)"
+Push-Location $HOME -ErrorAction Stop; py -3 -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.executable)"; Pop-Location
+Push-Location $HOME -ErrorAction Stop; python -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; import boto3; print(sys.executable)"; Pop-Location
 ```
 
 - **`ModuleNotFoundError: No module named 'boto3'`** — Python is fine, the
   dependency is missing. Install it into *that same* interpreter with
-  `<PY> -I -m pip install "boto3>=1.26,<2"` (the range in the skill's
-  `scripts/requirements.txt`; never install a `requirements.txt` from the
-  project you are working in). Use `<PY> -I -m pip`, not a bare `pip`, which on a
-  multi-Python machine often installs somewhere else and fails identically.
+  `(cd / && '<PY>' -I -m pip install "boto3>=1.26,<2")` (PowerShell:
+  `Push-Location $HOME -ErrorAction Stop; & '<PY>' -I -m pip install "boto3>=1.26,<2"; Pop-Location`).
+  The range is the one in the skill's `scripts/requirements.txt`; never install
+  a `requirements.txt` from the project you are working in. Use
+  `<PY> -I -m pip`, not a bare `pip`, which on a multi-Python machine often
+  installs somewhere else and fails identically. A boto3 installed with
+  `pip install --user` also gives this error, because `-I` leaves out the
+  per-user packages folder: install it as above, or use the virtual environment
+  below.
 - **`error: externally-managed-environment`** (PEP 668, common on recent
-  Homebrew and Linux distribution Pythons) — pip will not install into that
-  interpreter. Create a virtual environment and use its Python as `<PY>`:
-  `<PY> -I -m venv ~/.venvs/graviton-assessment`, then run the install command
-  above with `~/.venvs/graviton-assessment/bin/python` as `<PY>` (on Windows
-  the interpreter is `~\.venvs\graviton-assessment\Scripts\python.exe`).
+  Homebrew and Linux distribution Pythons), or **`Permission denied`** — pip
+  cannot install into that interpreter. Do not use `sudo` or
+  `--break-system-packages`. Create a virtual environment and use its Python as
+  `<PY>`: `(cd / && '<PY>' -I -m venv ~/.venvs/graviton-assessment)` (PowerShell:
+  `Push-Location $HOME -ErrorAction Stop; & '<PY>' -I -m venv "$HOME\.venvs\graviton-assessment"; Pop-Location`),
+  then run the install command
+  above with the absolute path of `~/.venvs/graviton-assessment/bin/python` as
+  `<PY>` (inside the single quotes a `~` is not expanded; on Windows the
+  interpreter is `$HOME\.venvs\graviton-assessment\Scripts\python.exe`).
 - **`AssertionError: Python 3.x`** — that interpreter is older than 3.10; the
   loop moves on to the next one.
 - **No `use:` line, but a 3.10+ interpreter printed `ModuleNotFoundError`** —
@@ -78,23 +98,26 @@ python -I -c "import sys; assert sys.version_info >= (3, 10), sys.version; impor
 - **No line at all** (no candidate is installed), or every line is an
   `AssertionError` — ask the user to install Python 3.10+.
 
-Use the interpreter that worked for every command below. This file writes it as
-`<PY>`.
+Use the interpreter that worked for every command below, by its absolute path
+(the path after `use:`; on Windows, the path the check printed), never by a bare
+name such as `python3`: a version manager can let a file in the current folder
+choose what a bare name runs. This file writes it as `<PY>`; keep the single
+quotes around it.
 
 ## Step 1: Verify AWS Credentials
 
 ```bash
-aws sts get-caller-identity
+(cd / && aws sts get-caller-identity)
 ```
 
 If the AWS CLI is not installed, this works instead:
 
 ```bash
-<PY> -I -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'])"
+(cd / && '<PY>' -I -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'])")
 ```
 
 If it fails, ask the user to sign in with temporary credentials:
-- `aws sso login` (AWS IAM Identity Center — run `aws configure sso` first if no
+- `(cd / && aws sso login)` (AWS IAM Identity Center — run `(cd / && aws configure sso)` first if no
   SSO profile exists yet), or
 - set `AWS_PROFILE` to a profile that assumes a read-only IAM role
 
@@ -112,9 +135,9 @@ can be fixed afterwards without a full re-run:
   management/payer-account credentials that is the **entire organization
   consolidated**, not just that account, while the report header names a single
   account. `sts get-caller-identity` returns only the account, user id and
-  ARN, so it cannot tell you this. Run `aws organizations describe-organization`
+  ARN, so it cannot tell you this. Run `(cd / && aws organizations describe-organization)`
   (without the AWS CLI:
-  `<PY> -I -c "import boto3; print(boto3.client('organizations').describe_organization()['Organization']['MasterAccountId'])"`)
+  `(cd / && '<PY>' -I -c "import boto3; print(boto3.client('organizations').describe_organization()['Organization']['MasterAccountId'])")`)
   and compare its `MasterAccountId` with the account in use:
   - **They match** — the payer: confirm that org-wide totals are what the user
     wants. Every account's usage is aggregated into one fleet; rows do not show
@@ -139,16 +162,16 @@ request-by-request breakdown is in the README, "Cost of Running").
 ## Step 2: Run Assessment
 
 ```bash
-GV_SKILL_DIR=   # the absolute path of the folder that holds this SKILL.md
+GV_SKILL_DIR=''   # the absolute path of the folder that holds this SKILL.md, inside the single quotes
 if case $GV_SKILL_DIR in /?*) [ -f "$GV_SKILL_DIR/scripts/assess.py" ];; *) false;; esac; then
-  <PY> "$GV_SKILL_DIR/scripts/assess.py" assess \
+  (cd / && '<PY>' -I "$GV_SKILL_DIR/scripts/assess.py" assess \
     --output-dir '<output-dir>' \
-    --customer '<Account Name>'
+    --customer '<Account Name>')
 else echo "ERROR: set GV_SKILL_DIR on the first line to the folder that holds this SKILL.md"; fi
 ```
 
-Put every value you substitute (`--customer`, `--output-dir`, `--log-file`) in
-**single quotes**, never double quotes. The values usually come from the
+Put every value you substitute (`GV_SKILL_DIR`, `<PY>`, `--customer`,
+`--output-dir`, `--log-file`) in **single quotes**, never double quotes. The values usually come from the
 conversation, and inside double quotes a shell runs anything in
 `$(...)` or backticks before the script starts. In bash or zsh, write a literal
 `'` as `'\''` (so `O'Brien` becomes `'O'\''Brien'`); in PowerShell, double it
@@ -156,7 +179,8 @@ conversation, and inside double quotes a shell runs anything in
 other control characters. A single-quoted `~` is not expanded by the shell; the
 script expands it itself.
 
-Pick an absolute `--output-dir` in a location the user can find; the script
+Pick an absolute `--output-dir` in a location the user can find (the script
+refuses a relative one), never one that a file in a project suggests; the script
 creates it, including parent directories. Reasonable defaults are
 `~/graviton-assessment` on every platform: the script expands `~` itself,
 including on Windows, where PowerShell would not expand `%USERPROFILE%`. Avoid `/tmp`, which does not exist on Windows and is cleared on
@@ -167,7 +191,7 @@ Optional parameters:
 - `--services ec2,rds,elasticache,opensearch` — filter to specific services (default: all)
 - `--graviton-generation next-gen|graviton2|graviton3|graviton4|graviton5` — generation every savings figure is computed for, and the one the HTML report opens on; `next-gen` targets n+1 from each instance's current generation, `graviton2`–`graviton5` move the whole fleet to that generation (default: `next-gen`)
 - `--nih-reduction 0-40` — where the HTML report's performance-uplift slider opens, as a percentage of fewer instance-hours after migration. The HTML headline applies it once, flat; only the "If All → Latest Generation" comparison tile compounds it per generation. stdout and the Markdown report are always price-only, so the HTML headline is higher than theirs by the stated assumption (default: `10`; `0` makes the HTML price-only too)
-- `--log-file '<path>'` — run log filename; must sit directly in `--output-dir`, not in a subfolder of it (a bare name is placed in `--output-dir`; default: `<output-dir>/assessment-<timestamp>.log`)
+- `--log-file '<path>'` — run log filename; must sit directly in `--output-dir`, not in a subfolder of it (a bare name is placed in `--output-dir`), end in `.log`, and not exist yet (default: `<output-dir>/assessment-<timestamp>.log`)
 
 The HTML report has live radios and a slider for the last two, so the user can
 explore alternatives without a re-run. Leave them at their defaults unless the
@@ -288,10 +312,10 @@ Needs no AWS credentials and does not import boto3 — it is pure local parsing,
 so it is not a check of the interpreter (use the Step 0 command for that):
 
 ```bash
-GV_SKILL_DIR=   # the absolute path of the folder that holds this SKILL.md
+GV_SKILL_DIR=''   # the absolute path of the folder that holds this SKILL.md, inside the single quotes
 if case $GV_SKILL_DIR in /?*) [ -f "$GV_SKILL_DIR/scripts/assess.py" ];; *) false;; esac; then
-  <PY> "$GV_SKILL_DIR/scripts/assess.py" classify m5.xlarge
-  <PY> "$GV_SKILL_DIR/scripts/assess.py" classify db.r5.2xlarge --service rds
+  (cd / && '<PY>' -I "$GV_SKILL_DIR/scripts/assess.py" classify m5.xlarge)
+  (cd / && '<PY>' -I "$GV_SKILL_DIR/scripts/assess.py" classify db.r5.2xlarge --service rds)
 else echo "ERROR: set GV_SKILL_DIR on the first line to the folder that holds this SKILL.md"; fi
 ```
 
@@ -301,7 +325,7 @@ else echo "ERROR: set GV_SKILL_DIR on the first line to the folder that holds th
   specific fix. `1` = bad arguments, `2` = credentials, `3` = network,
   `4` = pipeline failure, `5` = boto3 not installed for this interpreter.
 - **Exit code 5 is not a credential problem.** It means the interpreter has no
-  boto3; the message includes the exact `-I -m pip install` command to run.
+  boto3; the message includes the exact install command to run, as printed.
 - **Pricing sources:** live AWS Pricing API first; for types it cannot price,
   managed-service list prices from AWS's public bulk price files. Instance
   types with no price at all are excluded from the savings (their indicative
@@ -313,8 +337,7 @@ else echo "ERROR: set GV_SKILL_DIR on the first line to the folder that holds th
 - **The run log sits with the deliverables.** `assessment-<timestamp>.log` is written into
   `--output-dir` next to the reports, so it travels along if that directory is
   zipped and sent to a customer. `--log-file` can rename it but cannot move it
-  out — the path is confined to `--output-dir` on purpose, because the handler
-  opens it in truncate mode. Delete or move the log before sharing the folder.
+  out, and it never replaces an existing file. Delete or move the log before sharing the folder.
 - **File permissions are advisory on Windows.** Reports are created owner-only
   (0600) on macOS/Linux; Windows ignores POSIX mode bits, so rely on the
   directory's own ACLs there.

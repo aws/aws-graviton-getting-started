@@ -13,7 +13,7 @@ The skills are provided as is, for migration and savings assessment, without war
 
 Run a skill on a project whose code you would build and run yourself. For a repository you did not write or do not trust, such as a fork or someone else's pull request, run the skill in a disposable container or VM. The opening of `references/phase1-static-analysis.md` in each migration skill lists the Phase 1 steps that run code.
 
-The cost skills work differently: [graviton-savings-assessment](cost/graviton-savings-assessment/) does not build, run, or change a project. It runs its bundled Python script, which makes read-only AWS API calls (Cost Explorer, Savings Plans, Price List, STS, and the EC2, RDS, ElastiCache, and OpenSearch describe APIs) with the credentials in your shell, and writes its reports to the `--output-dir` you choose.
+The cost skills work differently: [graviton-savings-assessment](cost/graviton-savings-assessment/) needs no project: it reads your AWS account, not your code. Do not start it in a repository you did not write or do not trust; run it from a folder of your own, with the skill installed in your user-level skills folder. It runs its bundled Python script, which makes read-only AWS API calls (Cost Explorer, Savings Plans, Price List, STS, and the EC2, RDS, ElastiCache, and OpenSearch describe APIs) with the credentials in your shell, and writes its reports to the `--output-dir` you choose.
 
 ## What are Agent Skills?
 
@@ -227,7 +227,7 @@ Copy the skill folder into the cross-platform standard path:
 
 Not every platform reads `.agents/skills/`. For Kiro CLI copy the folder to `.kiro/skills/`, and for Claude Code to `.claude/skills/`.
 
-`graviton-savings-assessment` also runs a Python script: after copying it, install its one dependency with `python3 -I -m pip install -r <skills-dir>/graviton-savings-assessment/scripts/requirements.txt` (Windows: `py -3 -I -m pip ...`), where `<skills-dir>` is the folder the skill was installed into. The skill's Step 0 also walks the assistant through this. See its [README](cost/graviton-savings-assessment/README.md) for the AWS permissions it needs.
+`graviton-savings-assessment` also runs a Python script: after copying it, install its one dependency with `(cd / && python3 -I -m pip install -r <skills-dir>/graviton-savings-assessment/scripts/requirements.txt)` (PowerShell: `Push-Location $HOME -ErrorAction Stop; py -3 -I -m pip install -r '<skills-dir>\graviton-savings-assessment\scripts\requirements.txt'; Pop-Location`), where `<skills-dir>` is the absolute path of the folder the skill was installed into. The skill's Step 0 also walks the assistant through this. See its [README](cost/graviton-savings-assessment/README.md) for the AWS permissions it needs.
 
 ## Skill Folder Structure
 

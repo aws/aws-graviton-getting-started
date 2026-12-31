@@ -27,6 +27,7 @@ import argparse
 import json
 import logging
 import os
+import shlex
 import sys
 import unicodedata
 from datetime import date, datetime
@@ -150,6 +151,28 @@ def _emit_pricing_warning(summary: dict) -> None:
 # ---------------------------------------------------------------------------
 # Python version check
 # ---------------------------------------------------------------------------
+def _install_command(python: str, requirements: str, windows: bool) -> str:
+    """The shell command that installs the dependency into `python`.
+
+    pip reads files in the folder it is started from, which can be a project
+    the user does not trust, so the command leaves that folder first: for / on
+    macOS and Linux, and for the home folder on Windows (PowerShell), where any
+    user can create folders in the drive's root.
+    """
+    if windows:
+        exe, req = (
+            "'" + value.replace("'", "''") + "'" for value in (python, requirements)
+        )
+        return (
+            "Push-Location $HOME -ErrorAction Stop; "
+            f"& {exe} -I -m pip install -r {req}; Pop-Location"
+        )
+    return (
+        f"(cd / && {shlex.quote(python)} -I -m pip install "
+        f"-r {shlex.quote(requirements)})"
+    )
+
+
 def _check_python_version() -> None:
     """Verify Python >= 3.10. Exits with code 1 if too old."""
     if sys.version_info < (3, 10):
@@ -243,7 +266,8 @@ def check_credentials(timeout: int = 10) -> dict:
         requirements = Path(__file__).resolve().parent / "requirements.txt"
         _error_exit(
             "boto3 is required but not installed. Install it into this "
-            f'interpreter with:\n  {sys.executable} -I -m pip install -r "{requirements}"',
+            "interpreter with:\n  "
+            + _install_command(sys.executable, str(requirements), os.name == "nt"),
             EXIT_MISSING_DEPENDENCY,
         )
 
@@ -259,7 +283,7 @@ def check_credentials(timeout: int = 10) -> dict:
         return identity
     except NoCredentialsError:
         _error_exit(
-            "No AWS credentials found. Run `aws sso login` (or `aws configure sso` to "
+            "No AWS credentials found. Run `cd ~; aws sso login` (or `aws configure sso` to "
             "set up a profile), or set AWS_PROFILE to a profile that assumes a "
             "read-only role.",
             EXIT_CREDENTIAL_ERROR,
@@ -268,12 +292,12 @@ def check_credentials(timeout: int = 10) -> dict:
         error_code = e.response.get("Error", {}).get("Code", "")
         if error_code == "ExpiredTokenException" or "expired" in str(e).lower():
             _error_exit(
-                "AWS credentials expired. Run `aws sso login` or refresh your session.",
+                "AWS credentials expired. Run `cd ~; aws sso login` or refresh your session.",
                 EXIT_CREDENTIAL_ERROR,
             )
         elif error_code == "InvalidClientTokenId" or "invalid" in error_code.lower():
             _error_exit(
-                "AWS credentials invalid. Run `aws sso login` again, or check that "
+                "AWS credentials invalid. Run `cd ~; aws sso login` again, or check that "
                 "AWS_PROFILE names the intended profile.",
                 EXIT_CREDENTIAL_ERROR,
             )
@@ -313,6 +337,29 @@ def check_credentials(timeout: int = 10) -> dict:
 # ---------------------------------------------------------------------------
 # Output directory validation
 # ---------------------------------------------------------------------------
+def _expand_home(value: str, flag: str) -> Path:
+    """Expand a leading ~ or home-folder variable in a path, and nothing else.
+
+    An agent on Windows may pass %USERPROFILE% or $HOME, which PowerShell does
+    not expand inside a single-quoted argument. Other variables stay literal:
+    os.path.expandvars would put the value of any variable the caller names, a
+    credential included, into file names, the log and stdout.
+    """
+    lowered = value.lower()
+    for name in ("$env:userprofile", "%userprofile%", "${home}", "$home"):
+        rest = value[len(name):]
+        if lowered.startswith(name) and rest[:1] in ("", "/", "\\"):
+            value = "~" + rest
+            break
+    try:
+        return Path(value).expanduser()
+    except RuntimeError:
+        _error_exit(
+            f"Could not find the home folder that {flag} '{value}' names.",
+            EXIT_INVALID_ARGS,
+        )
+
+
 def validate_output_dir(path: str) -> Path:
     """Resolve the output directory, creating it if it does not exist.
 
@@ -330,9 +377,15 @@ def validate_output_dir(path: str) -> Path:
         SystemExit: If the path cannot be created, is not a directory, or is
             not writable.
     """
-    # expandvars as well as ~: an agent on Windows may pass %USERPROFILE% or
-    # $HOME, which PowerShell does not expand inside an argument.
-    dir_path = Path(os.path.expandvars(path)).expanduser().resolve()
+    dir_path = _expand_home(path, "--output-dir")
+    # A relative path would depend on the folder the command runs in, which can
+    # be a project that ships a symlink under that name.
+    if not dir_path.is_absolute():
+        _error_exit(
+            f"Output directory '{path}' is not an absolute path.",
+            EXIT_INVALID_ARGS,
+        )
+    dir_path = dir_path.resolve()
 
     try:
         # Owner-only when this run creates it (the leaf; parents keep the
@@ -523,12 +576,13 @@ def cmd_assess(args: argparse.Namespace) -> None:
     # Configure logging.
     #
     # --log-file is resolved and confined to the validated output directory.
-    # The log is truncated when opened, so an unconfined path would let a caller
-    # TRUNCATE any file the process can write — and in an agent-driven
-    # skill the agent composes this flag, so the value is not necessarily a
-    # careful human's.
+    # In an agent-driven skill the agent composes both flags, so the values are
+    # not necessarily a careful human's, and --output-dir can name any folder.
+    # So the log must also be a new file whose name ends in .log: it replaces
+    # nothing, and it cannot become a file that another program reads as its
+    # configuration.
     if args.log_file:
-        requested = Path(os.path.expandvars(args.log_file)).expanduser()
+        requested = _expand_home(args.log_file, "--log-file")
         # A bare name (run.log) means a file in --output-dir, not in the
         # current directory, which the check below would then reject.
         if not requested.is_absolute() and len(requested.parts) == 1:
@@ -544,6 +598,11 @@ def cmd_assess(args: argparse.Namespace) -> None:
                 f"got {requested}",
                 EXIT_INVALID_ARGS,
             )
+        if requested.suffix.lower() != ".log":
+            _error_exit(
+                f"--log-file must end in .log; got {requested.name}",
+                EXIT_INVALID_ARGS,
+            )
         log_file = str(requested)
     else:
         log_file = str(output_dir / f"assessment-{_RUN_STAMP}.log")
@@ -554,12 +613,12 @@ def cmd_assess(args: argparse.Namespace) -> None:
     # shared output directory and truncates whatever it points at.
     from graviton_tools.report_generator import open_private
     try:
-        log_stream = open_private(log_file)
+        log_stream = open_private(log_file, exclusive=True)
     except OSError as e:
         _error_exit(
-            f"Cannot open the log file {log_file}: {e.strerror or e}. If it is a "
-            "symlink, a hard link, or a file another user owns, remove it or pass "
-            "a different --log-file.",
+            f"Cannot create the log file {log_file}: {e.strerror or e}. An "
+            "existing file is never replaced: pass a different --log-file, or "
+            "omit it.",
             EXIT_INVALID_ARGS,
         )
     logging.basicConfig(
@@ -826,7 +885,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--log-file",
         type=str,
         default=None,
-        help="Log file name, inside --output-dir. If omitted, logs go to <output-dir>/assessment-<timestamp>.log.",
+        help="Log file name, inside --output-dir: a new file ending in .log. If omitted, logs go to <output-dir>/assessment-<timestamp>.log.",
     )
     assess_parser.add_argument(
         "--nih-reduction",

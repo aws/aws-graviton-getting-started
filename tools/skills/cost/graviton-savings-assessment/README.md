@@ -10,7 +10,8 @@ The skill is provided as is, for savings assessment, without warranty, under the
 
 - Every AWS call it makes is read-only: Cost Explorer, Savings Plans, the Price List API, STS, and the EC2, RDS, ElastiCache and OpenSearch describe APIs. It changes nothing in the account.
 - Cost Explorer bills each request: a run costs about $0.25 (see [Cost of Running](#cost-of-running)), billed to the account whose credentials run it.
-- It writes its reports, its result JSON and its run log to the `--output-dir` you choose, readable only by you, and caches public AWS price files in `~/.cache/graviton-savings-assessment/` (or under `$XDG_CACHE_HOME`). It does not build, run or change any project.
+- It writes its reports, its result JSON and its run log to the `--output-dir` you choose, readable only by you, and caches public AWS price files in `~/.cache/graviton-savings-assessment/` (or under `$XDG_CACHE_HOME`).
+- It needs no project: it reads your AWS account, not your code. Start your assistant in a folder of your own, not in a repository you did not write or do not trust, such as a fork or someone else's pull request. The skill's commands run from a neutral folder so that files in the current one do not affect them, but your assistant still reads those files. Install the skill in your user-level skills folder: a copy inside a repository is only as trustworthy as that repository.
 
 ## How It Works
 
@@ -58,23 +59,38 @@ Install the skill into your assistant's skills folder. See the
 Then install the Python dependency through the interpreter that will run the skill:
 
 ```bash
-cd ~/.claude/skills/graviton-savings-assessment/scripts/
-python3 -I -m pip install -r requirements.txt   # Windows: py -3 -I -m pip install -r requirements.txt
+(cd / && python3 -I -m pip install -r ~/.claude/skills/graviton-savings-assessment/scripts/requirements.txt)
 ```
+
+```powershell
+# Windows
+Push-Location $HOME -ErrorAction Stop; py -3 -I -m pip install -r "$HOME\.claude\skills\graviton-savings-assessment\scripts\requirements.txt"; Pop-Location
+```
+
+Keep the `cd /` and the full path: pip also reads files in the folder it is started from.
 
 Use `<python> -I -m pip`, not a bare `pip`: on a machine with several Pythons, `pip` often
 installs into a different one. The skill's first step also checks this and tells the agent
 how to fix it.
 
 If pip refuses with `externally-managed-environment` (PEP 668: recent Homebrew and Linux
-distribution Pythons), use a virtual environment and run the skill with its Python:
+distribution Pythons) or `Permission denied`, use a virtual environment and run the skill with its Python:
 
 ```bash
-python3 -I -m venv ~/.venvs/graviton-assessment
-~/.venvs/graviton-assessment/bin/python -I -m pip install -r requirements.txt   # Windows: ~\.venvs\graviton-assessment\Scripts\python.exe
+(cd / && python3 -I -m venv ~/.venvs/graviton-assessment &&
+  ~/.venvs/graviton-assessment/bin/python -I -m pip install -r ~/.claude/skills/graviton-savings-assessment/scripts/requirements.txt)
 ```
 
-Sign in with temporary AWS credentials (`aws sso login`, or an `AWS_PROFILE` that assumes a
+```powershell
+# Windows
+Push-Location $HOME -ErrorAction Stop; py -3 -I -m venv "$HOME\.venvs\graviton-assessment"; & "$HOME\.venvs\graviton-assessment\Scripts\python.exe" -I -m pip install -r "$HOME\.claude\skills\graviton-savings-assessment\scripts\requirements.txt"; Pop-Location
+```
+
+If you ran an earlier version of this skill inside a repository you do not trust, delete
+`~/.venvs/graviton-assessment` and create it again with the commands above. If boto3 went into
+another interpreter, reinstall it there.
+
+Sign in with temporary AWS credentials (`(cd / && aws sso login)`, or an `AWS_PROFILE` that assumes a
 read-only role with the [permissions below](#iam-permissions-required)), then ask your AI assistant:
 
 > Estimate my Graviton savings
@@ -229,6 +245,7 @@ asks the user instead.
     `sts.<region>.amazonaws.com`, with current boto3)
   - AWS EC2 (`DescribeInstanceTypeOfferings`, optional target validation)
   - AWS RDS, ElastiCache, OpenSearch APIs (optional engine lookups)
+  - Whatever your AWS credential source uses, such as IAM Identity Center or the EC2 instance metadata service
 - **No credentials stored or logged** — Uses the existing credential chain; never writes, caches, or echoes credentials
 - **No customer data retained between runs** — The local pricing cache contains only public AWS price-list data, and is kept in the user cache directory (`$XDG_CACHE_HOME/graviton-savings-assessment/`, by default `~/.cache/graviton-savings-assessment/`) rather than inside the skill folder
 
