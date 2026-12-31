@@ -809,7 +809,7 @@ def _esc(value) -> str:
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
-def open_private(path, newline=None):
+def open_private(path, newline=None, exclusive=False):
     """Open path for writing UTF-8 text, owner-only (0600), never via a link.
 
     Every deliverable goes through here: the reports carry a named customer's
@@ -826,13 +826,17 @@ def open_private(path, newline=None):
     the open descriptor, and the file is truncated only after they pass.
     O_NONBLOCK keeps a FIFO planted under the name from blocking the open.
 
-    Raises OSError: ELOOP for a symlink, EPERM for a file that fails the checks.
+    exclusive=True refuses any existing path instead, for a name the caller chose.
+
+    Raises OSError: ELOOP for a symlink, EPERM for a file that fails the checks,
+    EEXIST for an existing path with exclusive=True.
     """
     import errno
     import stat
     # O_BINARY (Windows only, as CPython's tempfile adds): text mode on the fd
     # plus the io wrapper's newline translation wrote \r\r\n line ends.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | _O_NOFOLLOW
+                 | (os.O_EXCL if exclusive else 0)
                  | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0), 0o600)
     try:
         st = os.fstat(fd)
